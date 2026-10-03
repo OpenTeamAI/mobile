@@ -136,3 +136,117 @@ test('opens external new-window requests in the in-app browser', async () => {
     }),
   );
 });
+
+function sendBackSwipeOwner(
+  webView: ReactTestRenderer.ReactTestInstance,
+  backSwipeOwner: unknown,
+  url = 'https://www.openteam.ai/t/example',
+) {
+  webView.props.onMessage({
+    nativeEvent: {
+      url,
+      data: JSON.stringify({
+        type: 'openteam.portal.mobileNativeNavigationState',
+        backSwipeOwner,
+      }),
+    },
+  });
+}
+
+test('gives mounted Portal drawers exclusive back swipe ownership despite browser history', async () => {
+  let renderer!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    renderer = ReactTestRenderer.create(<App />);
+  });
+  expect(getWebView(renderer).props.allowsBackForwardNavigationGestures).toBe(
+    true,
+  );
+
+  for (let visit = 0; visit < 3; visit++) {
+    ReactTestRenderer.act(() => {
+      sendBackSwipeOwner(getWebView(renderer), 'portal');
+      getWebView(renderer).props.onNavigationStateChange({ canGoBack: true });
+    });
+    expect(getWebView(renderer).props.allowsBackForwardNavigationGestures).toBe(
+      false,
+    );
+    ReactTestRenderer.act(() => {
+      sendBackSwipeOwner(getWebView(renderer), 'browser');
+    });
+    expect(getWebView(renderer).props.allowsBackForwardNavigationGestures).toBe(
+      true,
+    );
+  }
+  ReactTestRenderer.act(() => renderer.unmount());
+});
+
+test('ignores malformed ownership and ownership messages from non-Portal documents', async () => {
+  let renderer!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    renderer = ReactTestRenderer.create(<App />);
+  });
+  ReactTestRenderer.act(() => {
+    sendBackSwipeOwner(getWebView(renderer), 'portal', 'https://example.com');
+    sendBackSwipeOwner(getWebView(renderer), true);
+    sendBackSwipeOwner(getWebView(renderer), 'unknown');
+  });
+  expect(getWebView(renderer).props.allowsBackForwardNavigationGestures).toBe(
+    true,
+  );
+  ReactTestRenderer.act(() => {
+    sendBackSwipeOwner(getWebView(renderer), 'portal');
+    sendBackSwipeOwner(getWebView(renderer), 'browser', 'https://example.com');
+  });
+  expect(getWebView(renderer).props.allowsBackForwardNavigationGestures).toBe(
+    false,
+  );
+  ReactTestRenderer.act(() => renderer.unmount());
+});
+
+test('resets document ownership on a Team or OAuth document load', async () => {
+  let renderer!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    renderer = ReactTestRenderer.create(<App />);
+  });
+  ReactTestRenderer.act(() =>
+    sendBackSwipeOwner(getWebView(renderer), 'portal'),
+  );
+  ReactTestRenderer.act(() => getWebView(renderer).props.onLoadStart());
+  expect(getWebView(renderer).props.allowsBackForwardNavigationGestures).toBe(
+    true,
+  );
+  ReactTestRenderer.act(() =>
+    sendBackSwipeOwner(getWebView(renderer), 'portal'),
+  );
+  expect(getWebView(renderer).props.allowsBackForwardNavigationGestures).toBe(
+    false,
+  );
+  ReactTestRenderer.act(() => renderer.unmount());
+});
+
+test('keeps main and popup WebView gesture ownership independent', async () => {
+  let renderer!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {
+    renderer = ReactTestRenderer.create(<App />);
+  });
+  ReactTestRenderer.act(() => {
+    sendBackSwipeOwner(getWebView(renderer), 'portal');
+    getWebView(renderer).props.onOpenWindow({
+      nativeEvent: { targetUrl: 'https://www.openteam.ai/settings' },
+    });
+  });
+  expect(getWebViews(renderer)).toHaveLength(2);
+  ReactTestRenderer.act(() =>
+    sendBackSwipeOwner(getWebViews(renderer)[1], 'portal'),
+  );
+  ReactTestRenderer.act(() =>
+    sendBackSwipeOwner(getWebViews(renderer)[1], 'browser'),
+  );
+  expect(
+    getWebViews(renderer)[1].props.allowsBackForwardNavigationGestures,
+  ).toBe(true);
+  expect(getWebView(renderer).props.allowsBackForwardNavigationGestures).toBe(
+    false,
+  );
+  ReactTestRenderer.act(() => renderer.unmount());
+});

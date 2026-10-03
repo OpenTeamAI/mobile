@@ -5,6 +5,26 @@ implemented as a production WebView wrapper around the Portal web app, with
 native handling for app links, external links, popup windows, safe areas, and the
 Android hardware back button.
 
+## iPhone back swipe ownership
+
+Portal's resident drawers and the iPhone WebView must not both process the same
+edge swipe. Portal sends `openteam.portal.mobileNativeNavigationState` with the
+typed `backSwipeOwner` value `portal` or `browser`. The shell disables
+`allowsBackForwardNavigationGestures` while Portal owns the swipe and restores
+it after all drawer content surfaces unmount. The Portal registry covers Chat,
+Settings, Workspaces, Connectors, previews, and nested connector dialogs, so
+closing one surface cannot enable native navigation underneath another.
+
+Main and popup WebViews maintain independent ownership. Only messages from
+Portal document URLs are accepted; malformed values and external documents are
+ignored. A new document load resets the old ownership, and Portal resends active
+ownership on `pageshow`. Ordinary browser history and Android hardware Back
+behavior remain unchanged.
+
+The Portal deployment and this mobile shell update must both be delivered.
+Existing installed shells ignore this message and require an app update; the
+website change alone cannot disable their native iOS gesture recognizer.
+
 ## Android Target
 
 - Package: `com.openteam.portal`

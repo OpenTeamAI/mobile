@@ -149,10 +149,18 @@ const NEW_WINDOW_INTERCEPT_SCRIPT = `
 true;
 `;
 
-type ParsedWebViewMessage = {
-  type: typeof OPEN_WINDOW_MESSAGE_TYPE;
-  url: string;
-};
+const MOBILE_NAVIGATION_STATE_TYPE =
+  'openteam.portal.mobileNativeNavigationState';
+
+type ParsedWebViewMessage =
+  | {
+      type: typeof OPEN_WINDOW_MESSAGE_TYPE;
+      url: string;
+    }
+  | {
+      type: typeof MOBILE_NAVIGATION_STATE_TYPE;
+      backSwipeOwner: 'portal' | 'browser';
+    };
 
 function isPortalHost(hostname: string) {
   return PORTAL_HOST_SET.has(hostname.toLowerCase());
@@ -212,6 +220,17 @@ function parseWebViewMessage(data: string): ParsedWebViewMessage | null {
     const message = JSON.parse(data);
 
     if (
+      message?.type === MOBILE_NAVIGATION_STATE_TYPE &&
+      (message.backSwipeOwner === 'portal' ||
+        message.backSwipeOwner === 'browser')
+    ) {
+      return {
+        type: MOBILE_NAVIGATION_STATE_TYPE,
+        backSwipeOwner: message.backSwipeOwner,
+      };
+    }
+
+    if (
       message?.type === OPEN_WINDOW_MESSAGE_TYPE &&
       typeof message.url === 'string'
     ) {
@@ -243,6 +262,9 @@ function PortalShell() {
   } | null>(null);
   const [webKey, setWebKey] = useState(0);
   const [canGoBack, setCanGoBack] = useState(false);
+  const [portalOwnsBackSwipe, setPortalOwnsBackSwipe] = useState(false);
+  const [portalWindowOwnsBackSwipe, setPortalWindowOwnsBackSwipe] =
+    useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [portalWindowCanGoBack, setPortalWindowCanGoBack] = useState(false);
   const [portalWindowUrl, setPortalWindowUrl] = useState<string | null>(null);
@@ -250,20 +272,23 @@ function PortalShell() {
   const [sourceUri, setSourceUri] = useState(PORTAL_URL);
   const [requestNonce, setRequestNonce] = useState(() => Date.now());
 
-  const loadPortalUrl = useCallback((incomingUrl: string | null | undefined) => {
-    const nextUrl = normalizePortalUrl(incomingUrl);
+  const loadPortalUrl = useCallback(
+    (incomingUrl: string | null | undefined) => {
+      const nextUrl = normalizePortalUrl(incomingUrl);
 
-    if (!nextUrl) {
-      return false;
-    }
+      if (!nextUrl) {
+        return false;
+      }
 
-    setLoadError(null);
-    setSourceUri(nextUrl);
-    setRequestNonce(Date.now());
-    setWebKey(currentValue => currentValue + 1);
+      setLoadError(null);
+      setSourceUri(nextUrl);
+      setRequestNonce(Date.now());
+      setWebKey(currentValue => currentValue + 1);
 
-    return true;
-  }, []);
+      return true;
+    },
+    [],
+  );
 
   const openPortalWindow = useCallback(
     (incomingUrl: string | null | undefined) => {
@@ -445,8 +470,18 @@ function PortalShell() {
   );
 
   const handleWebViewMessage = useCallback(
-    (event: WebViewMessageEvent) => {
+    (event: WebViewMessageEvent, surface: 'main' | 'popup' = 'main') => {
       const message = parseWebViewMessage(event.nativeEvent.data);
+
+      if (message?.type === MOBILE_NAVIGATION_STATE_TYPE) {
+        if (!normalizePortalUrl(event.nativeEvent.url)) return;
+        const setGestureOwner =
+          surface === 'main'
+            ? setPortalOwnsBackSwipe
+            : setPortalWindowOwnsBackSwipe;
+        setGestureOwner(message.backSwipeOwner === 'portal');
+        return;
+      }
 
       if (message?.type === OPEN_WINDOW_MESSAGE_TYPE) {
         openNewWindowUrl(message.url);
@@ -526,7 +561,7 @@ function PortalShell() {
             key={webKey}
             ref={webViewRef}
             source={{ uri: requestUri }}
-            allowsBackForwardNavigationGestures
+            allowsBackForwardNavigationGestures={!portalOwnsBackSwipe}
             allowsInlineMediaPlayback
             cacheEnabled
             cacheMode={Platform.OS === 'android' ? 'LOAD_NO_CACHE' : undefined}
@@ -546,6 +581,7 @@ function PortalShell() {
               webViewRef.current?.reload();
             }}
             onMessage={handleWebViewMessage}
+            onLoadStart={() => setPortalOwnsBackSwipe(false)}
             onNavigationStateChange={handleNavigationStateChange}
             onOpenWindow={handleOpenWindow}
             onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
@@ -600,7 +636,7 @@ function PortalShell() {
                 key={portalWindowKey}
                 ref={portalWindowRef}
                 source={{ uri: portalWindowUrl }}
-                allowsBackForwardNavigationGestures
+                allowsBackForwardNavigationGestures={!portalWindowOwnsBackSwipe}
                 allowsInlineMediaPlayback
                 cacheEnabled
                 cacheMode={
@@ -620,7 +656,8 @@ function PortalShell() {
                     `HTTP ${event.nativeEvent.statusCode} while loading portal`,
                   )
                 }
-                onMessage={handleWebViewMessage}
+                onMessage={event => handleWebViewMessage(event, 'popup')}
+                onLoadStart={() => setPortalWindowOwnsBackSwipe(false)}
                 onNavigationStateChange={
                   handlePortalWindowNavigationStateChange
                 }
