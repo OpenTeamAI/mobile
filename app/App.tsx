@@ -149,6 +149,31 @@ const NEW_WINDOW_INTERCEPT_SCRIPT = `
 true;
 `;
 
+const PORTAL_THEME_MESSAGE_TYPE = 'openteam.portal.mobileTheme';
+const REPORT_PORTAL_THEME_SCRIPT = `
+(function() {
+  var root = document.documentElement;
+  var bridge = window.ReactNativeWebView;
+  if (!root || !bridge || window.__openteamNativeThemeObserver) return;
+  window.__openteamNativeThemeObserver = true;
+
+  function reportTheme() {
+    bridge.postMessage(JSON.stringify({
+      type: '${PORTAL_THEME_MESSAGE_TYPE}',
+      theme: root.classList.contains('dark') ? 'dark' : 'light'
+    }));
+  }
+
+  new MutationObserver(reportTheme).observe(root, {
+    attributes: true,
+    attributeFilter: ['class']
+  });
+  window.addEventListener('pageshow', reportTheme);
+  reportTheme();
+})();
+true;
+`;
+
 const MOBILE_NAVIGATION_STATE_TYPE =
   'openteam.portal.mobileNativeNavigationState';
 
@@ -160,6 +185,10 @@ type ParsedWebViewMessage =
   | {
       type: typeof MOBILE_NAVIGATION_STATE_TYPE;
       backSwipeOwner: 'portal' | 'browser';
+    }
+  | {
+      type: typeof PORTAL_THEME_MESSAGE_TYPE;
+      theme: 'light' | 'dark';
     };
 
 function isPortalHost(hostname: string) {
@@ -231,6 +260,13 @@ function parseWebViewMessage(data: string): ParsedWebViewMessage | null {
     }
 
     if (
+      message?.type === PORTAL_THEME_MESSAGE_TYPE &&
+      (message.theme === 'light' || message.theme === 'dark')
+    ) {
+      return { type: PORTAL_THEME_MESSAGE_TYPE, theme: message.theme };
+    }
+
+    if (
       message?.type === OPEN_WINDOW_MESSAGE_TYPE &&
       typeof message.url === 'string'
     ) {
@@ -247,7 +283,6 @@ function parseWebViewMessage(data: string): ParsedWebViewMessage | null {
 function App() {
   return (
     <SafeAreaProvider>
-      <StatusBar backgroundColor="#ffffff" barStyle="dark-content" />
       <PortalShell />
     </SafeAreaProvider>
   );
@@ -261,6 +296,7 @@ function PortalShell() {
     url: string;
   } | null>(null);
   const [webKey, setWebKey] = useState(0);
+  const [portalTheme, setPortalTheme] = useState<'light' | 'dark'>('light');
   const [canGoBack, setCanGoBack] = useState(false);
   const [portalOwnsBackSwipe, setPortalOwnsBackSwipe] = useState(false);
   const [portalWindowOwnsBackSwipe, setPortalWindowOwnsBackSwipe] =
@@ -483,6 +519,17 @@ function PortalShell() {
         return;
       }
 
+      if (message?.type === PORTAL_THEME_MESSAGE_TYPE) {
+        if (
+          Platform.OS === 'ios' &&
+          surface === 'main' &&
+          normalizePortalUrl(event.nativeEvent.url)
+        ) {
+          setPortalTheme(message.theme);
+        }
+        return;
+      }
+
       if (message?.type === OPEN_WINDOW_MESSAGE_TYPE) {
         openNewWindowUrl(message.url);
       }
@@ -534,10 +581,16 @@ function PortalShell() {
   );
 
   const requestUri = buildPortalRequestUrl(sourceUri, requestNonce);
+  const darkPortal = portalTheme === 'dark' && !loadError;
+  const portalSurfaceStyle = darkPortal ? styles.darkPortalSurface : undefined;
 
   return (
-    <SafeAreaView edges={TOP_SAFE_AREA_EDGES} style={styles.safeArea}>
-      <View style={styles.screen}>
+    <SafeAreaView edges={TOP_SAFE_AREA_EDGES} style={[styles.safeArea, portalSurfaceStyle]}>
+      <StatusBar
+        backgroundColor="#ffffff"
+        barStyle={darkPortal && !portalWindowUrl ? 'light-content' : 'dark-content'}
+      />
+      <View style={[styles.screen, portalSurfaceStyle]}>
         {loadError ? (
           <View style={styles.errorState}>
             <Image
@@ -566,7 +619,11 @@ function PortalShell() {
             cacheEnabled
             cacheMode={Platform.OS === 'android' ? 'LOAD_NO_CACHE' : undefined}
             hideKeyboardAccessoryView
-            injectedJavaScript={NEW_WINDOW_INTERCEPT_SCRIPT}
+            injectedJavaScript={
+              Platform.OS === 'ios'
+                ? NEW_WINDOW_INTERCEPT_SCRIPT + REPORT_PORTAL_THEME_SCRIPT
+                : NEW_WINDOW_INTERCEPT_SCRIPT
+            }
             injectedJavaScriptBeforeContentLoaded={NEW_WINDOW_INTERCEPT_SCRIPT}
             javaScriptCanOpenWindowsAutomatically
             mediaCapturePermissionGrantType="grantIfSameHostElsePrompt"
@@ -590,7 +647,8 @@ function PortalShell() {
             setSupportMultipleWindows
             sharedCookiesEnabled
             startInLoadingState
-            style={styles.webView}
+            containerStyle={portalSurfaceStyle}
+            style={[styles.webView, portalSurfaceStyle]}
           />
         )}
         <Modal
@@ -763,6 +821,9 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 15,
     fontWeight: '700',
+  },
+  darkPortalSurface: {
+    backgroundColor: '#0a0a0a',
   },
   safeArea: {
     backgroundColor: '#ffffff',

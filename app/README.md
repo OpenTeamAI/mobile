@@ -114,3 +114,10 @@ npm test -- --runInBand
 
 If Gradle fails with `Unable to locate a Java Runtime`, install/configure a JDK
 and rerun the Android build command.
+
+## iPhone keyboard edge and Portal theme
+
+The main iPhone WebView reports the Portal document's light or dark theme on
+load and when it changes. The shell applies it to the WebView and the native
+surfaces behind it, including any exposed area near the keyboard. Android and
+popup WebViews keep their existing appearance.
